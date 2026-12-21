@@ -1,0 +1,57 @@
+name: Build Zen Pond (from zip)
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip project
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path . -Filter *.zip | Select-Object -First 1
+          if (-not $zip) { throw "Repoda .zip fayl topilmadi" }
+          Write-Host "Zip: $($zip.Name)"
+          Expand-Archive -Path $zip.FullName -DestinationPath project -Force
+          $conf = Get-ChildItem -Path project -Recurse -Filter tauri.conf.json | Select-Object -First 1
+          if (-not $conf) { throw "tauri.conf.json topilmadi" }
+          $root = $conf.Directory.Parent.FullName.Replace('\', '/')
+          Write-Host "Loyiha: $root"
+          "PROJECT_DIR=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.PROJECT_DIR }}/src-tauri
+
+      - name: Install dependencies
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npm install
+
+      - name: Generate icons
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npx tauri icon app-icon.png
+
+      - name: Build
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npx tauri build
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zen-pond-windows
+          path: |
+            ${{ env.PROJECT_DIR }}/src-tauri/target/release/zen-pond.exe
+            ${{ env.PROJECT_DIR }}/src-tauri/target/release/bundle/msi/*.msi
+            ${{ env.PROJECT_DIR }}/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
